@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#123b69">
+  <title>SDU Check In - QR Scanner</title>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <style>
+    :root{color-scheme:dark;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;background:linear-gradient(150deg,#102b4c,#071522);color:#fff;display:flex;justify-content:center;padding:20px}
+    main{width:min(100%,520px);margin:auto}
+    .panel{background:#ffffff12;border:1px solid #ffffff25;border-radius:20px;padding:20px;box-shadow:0 18px 50px #0005}
+    h1{font-size:1.45rem;margin:0 0 6px;text-align:center}
+    p{color:#d6e4f2;text-align:center;line-height:1.5}
+    #reader{width:100%;overflow:hidden;border-radius:14px;background:#000;min-height:80px}
+    button{width:100%;border:0;border-radius:12px;padding:14px 18px;font-size:1rem;font-weight:700;margin-top:12px;cursor:pointer}
+    #start{background:#22a65a;color:white}
+    #cancel{background:#d9e6f3;color:#102b4c}
+    #status{padding:12px;border-radius:10px;background:#0003;font-size:.95rem;overflow-wrap:anywhere}
+    .small{font-size:.82rem;color:#c5d5e6}
+  </style>
+</head>
+<body>
+<main>
+  <section class="panel">
+    <h1>📷 SDU Check In QR Scanner</h1>
+    <p>สแกน QR Code ด้วยกล้องหลังของโทรศัพท์</p>
+    <div id="reader"></div>
+    <div id="status" role="status" aria-live="polite">พร้อมเริ่มสแกน</div>
+    <button id="start" type="button">เปิดกล้องและสแกน QR</button>
+    <button id="cancel" type="button">ยกเลิก / กลับหน้าก่อนหน้า</button>
+    <p class="small">หน้านี้ใช้สำหรับอ่าน QR เท่านั้น การตรวจสอบจุดและบันทึก Check In ยังคงทำที่ระบบ SDU Check In เดิม</p>
+  </section>
+</main>
+<script>
+(() => {
+  "use strict";
+  const statusEl = document.getElementById("status");
+  const startBtn = document.getElementById("start");
+  const cancelBtn = document.getElementById("cancel");
+  let scanner = null;
+  let starting = false;
+  let sent = false;
+
+  function setStatus(message) { statusEl.textContent = message; }
+
+  function sendResult(value) {
+    if (sent) return;
+    sent = true;
+    // Send only the decoded QR value to the opener; the parent page validates origin and data.
+    if (window.opener && !window.opener.closed) {
+      window.opener.postMessage({
+        type: "SDU_QR_SCAN_RESULT",
+        value: String(value).trim()
+      }, "*");
+      setStatus("สแกนสำเร็จ กำลังส่งรหัสกลับหน้าระบบ Check In...");
+      setTimeout(() => window.close(), 700);
+    } else {
+      setStatus("สแกนสำเร็จ แต่ไม่พบหน้าระบบต้นทาง กรุณากลับไปกรอก QR ด้วยตนเอง: " + String(value).trim());
+    }
+  }
+
+  async function stopScanner() {
+    if (scanner && scanner.isScanning) {
+      try { await scanner.stop(); } catch (e) { console.warn("Scanner stop:", e); }
+    }
+    if (scanner) {
+      try { await scanner.clear(); } catch (e) { console.warn("Scanner clear:", e); }
+      scanner = null;
+    }
+  }
+
+  async function startScanner() {
+    if (starting || (scanner && scanner.isScanning)) return;
+    if (typeof Html5Qrcode === "undefined") {
+      setStatus("โหลดไลบรารีสแกน QR ไม่สำเร็จ กรุณารีเฟรชหน้าเว็บ");
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setStatus("เบราว์เซอร์นี้ไม่รองรับกล้อง กรุณาเปิดผ่าน HTTPS ใน Chrome");
+      return;
+    }
+
+    starting = true;
+    sent = false;
+    startBtn.disabled = true;
+    startBtn.textContent = "กำลังเปิดกล้อง...";
+    setStatus("กำลังค้นหากล้องหลัง...");
+
+    try {
+      scanner = new Html5Qrcode("reader");
+      let cameras = [];
+      try { cameras = await Html5Qrcode.getCameras(); } catch (e) { console.warn(e); }
+
+      const rear = cameras.find(c => /back|rear|environment|world|หลัง/i.test(c.label));
+      const cameraConfig = { fps: 10, qrbox: (w, h) => {
+        const side = Math.max(180, Math.min(280, Math.floor(Math.min(w, h) * 0.72)));
+        return { width: side, height: side };
+      }, aspectRatio: 1 };
+
+      if (rear) {
+        await scanner.start(rear.id, cameraConfig, sendResult);
+      } else {
+        await scanner.start({ facingMode: "environment" }, cameraConfig, sendResult);
+      }
+      setStatus("กล้องพร้อมแล้ว กรุณาจ่อ QR Code ให้อยู่ในกรอบ");
+    } catch (error) {
+      console.error("Camera start failed:", error);
+      const name = error && error.name ? error.name : "";
+      let message = "เปิดกล้องไม่สำเร็จ";
+      if (name === "NotAllowedError" || /permission|denied/i.test(String(error))) message = "เบราว์เซอร์ปฏิเสธสิทธิ์กล้อง กรุณาตรวจสอบ Permission ของ github.io";
+      else if (name === "NotFoundError") message = "ไม่พบกล้องในอุปกรณ์";
+      else if (name === "NotReadableError") message = "กล้องถูกใช้งานโดยแอปอื่น กรุณาปิดแอปกล้องแล้วลองใหม่";
+      setStatus(message + " (" + (error && error.message ? error.message : String(error)) + ")");
+      await stopScanner();
+    } finally {
+      starting = false;
+      startBtn.disabled = false;
+      startBtn.textContent = "เปิดกล้องและสแกน QR";
+    }
+  }
+
+  startBtn.addEventListener("click", startScanner);
+  cancelBtn.addEventListener("click", async () => {
+    await stopScanner();
+    if (window.opener && !window.opener.closed) window.close();
+    else history.back();
+  });
+  window.addEventListener("pagehide", () => {
+    if (scanner && scanner.isScanning) scanner.stop().catch(() => {});
+  });
+})();
+</script>
+</body>
+</html>
