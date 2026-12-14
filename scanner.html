@@ -43,22 +43,30 @@
   let scanner = null;
   let starting = false;
   let sent = false;
+  const requestedReturnOrigin = new URLSearchParams(location.search).get("returnOrigin") || "";
+  const allowedReturnOrigin =
+    requestedReturnOrigin === "https://script.google.com" ||
+    requestedReturnOrigin === "https://script.googleusercontent.com" ||
+    /^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/i.test(requestedReturnOrigin);
 
   function setStatus(message) { statusEl.textContent = message; }
+  if (!allowedReturnOrigin) {
+    setStatus("หน้านี้ต้องเปิดจาก SDU Check In เท่านั้น (ไม่พบหรือไม่รองรับ returnOrigin)");
+  }
 
   function sendResult(value) {
     if (sent) return;
     sent = true;
     // Send only the decoded QR value to the opener; the parent page validates origin and data.
-    if (window.opener && !window.opener.closed) {
+    if (window.opener && !window.opener.closed && allowedReturnOrigin) {
       window.opener.postMessage({
         type: "SDU_QR_SCAN_RESULT",
         value: String(value).trim()
-      }, "*");
+      }, requestedReturnOrigin);
       setStatus("สแกนสำเร็จ กำลังส่งรหัสกลับหน้าระบบ Check In...");
       setTimeout(() => window.close(), 700);
     } else {
-      setStatus("สแกนสำเร็จ แต่ไม่พบหน้าระบบต้นทาง กรุณากลับไปกรอก QR ด้วยตนเอง: " + String(value).trim());
+      setStatus("สแกนสำเร็จ แต่ไม่สามารถส่งกลับหน้าระบบต้นทางได้ กรุณาปิดหน้านี้แล้วลองเปิด Scanner จาก SDU Check In ใหม่ รหัสที่อ่านได้: " + String(value).trim());
     }
   }
 
